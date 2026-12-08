@@ -30,22 +30,47 @@ DeepSeek Harness 插件：把清华网络学堂接进 DSH —— **课表、考�
 
 ## 安装
 
-用 DSH 的插件管理器，**不要手改 profile 的 `package.json` 或跑 pnpm**：
+要求 DSH `>=0.2.2-rc.5 <0.3.0`（版本不符时安装会被拒绝，并按提示用 `allow-version` 放行）。**不要手改 profile 的 `package.json`，也不要在 profile 目录跑 pnpm。**
+
+### 从 npm 安装（插件发布后）
 
 ```
-plugin_manager install_bundle target=<本目录的绝对路径>
+plugin_manager install_bundle target=dsh-thu-learn
 ```
 
-本地代码改动后要重新加载：`remove_bundle` 再 `install_bundle`（同名包替换需要新的模块代际）。安装完成后在 **设置 → 清华账号** 完成关联。
+或在终端里：
 
-> 包名是 `dsh-thu-learn`，目录名可以不同（当前目录沿用历史的 `dsh-thuinfo`）。改目录名的步骤见 `AGENTS.md`。
+```bash
+dsh plugin --profile web install dsh-thu-learn
+```
+
+### 从源码安装（尚未发布 npm 版本时用这个）
+
+```bash
+git clone https://github.com/hanjc24/dsh-thu-learn.git
+cd dsh-thu-learn
+npm install
+npm run build                # 必须先构建出 lib/，插件加载的是它
+```
+
+然后在 DSH 里安装本地目录：
+
+```
+plugin_manager install_bundle target=/绝对路径/dsh-thu-learn
+```
+
+安装后在 **设置 → 插件** 确认 `dsh-thu-learn` 已启用，再到 **设置 → 清华账号** 完成关联；关联成功前只暴露 `thu_status`，关联后其余工具才会出现。
+
+> 不要用 `install_bundle target=<git URL>` 直装：`lib/` 不在仓库里，而插件管理器默认不放行依赖的构建脚本，装出来的副本往往没有产物。也不要把本目录拷进 profile 手改依赖。
+
+本地改完代码要重新加载：`npm run build`，然后 `remove_bundle` + `install_bundle`（同名包替换需要新的模块代际）。`npm test` 跑单测。
 
 ## 配置
 
-在 profile 的 `cordis.patch.yml` 里用 `id: thuinfo` 覆盖整行 `config`：
+在 profile 的 `cordis.patch.yml` 里用 `id: thu-learn` 覆盖整行 `config`（id 与 `cordis.patch.yml` 里插入的条目一致）：
 
 ```yaml
-- id: thuinfo
+- id: thu-learn
   name: 'dsh-thu-learn'
   config:
     deviceName: DSH
@@ -67,15 +92,17 @@ plugin_manager install_bundle target=<本目录的绝对路径>
 ## 安全
 
 - 密码与 Cookie 存在 DSH 的凭据记录（`~/.dsh/.credentials.yaml`，0600），通过 `ctx.credentials` 读写，不进 `cordis.patch.yml`、不进环境变量、不进日志。
-- 已知边界：DSH 的凭据存储是「不主动暴露」而非「强制隔离」——同一系统用户下的进程（包括 agent 的 shell）理论上可以读到该文件。插件保证的是：不出现在模型上下文、工具返回、配置与工作区里。
+- 已知边界：DSH 的凭据存储是「不主动暴露」而非「强制隔离」——同一系统用户下的进程（包括 agent 的 shell）理论上可以读到该文件。插件保证的是：不出现在模型上下文、工具返回、配置与工作区里。密码是明文记录（静默续期需要它），风险与该文件的读权限等价。
 - 下载只写会话工作区（无工作区时回退插件数据目录并标注）；附件只读工作区内文件。
 - 提交作业不可撤销，必须经过审批；标记已读是低风险状态变更，不走审批。
+- 关联时密码由浏览器发到 DSH 的 Web 接口。**远程访问 DSH 时必须用 HTTPS 反代**，否则密码在链路上是明文。
+- 中间人、受信设备与残余风险的完整说明见 `SECURITY.md`。
 
 ## 开发
 
 ```bash
 npm run build                      # esbuild → lib/
-node --test test/*.test.mjs        # 单测
+npm test                           # node --test test/*.test.mjs
 ```
 
 - `src/link/trust.ts`：不依赖 `@thu-info/lib` 的「信任引导」（取登录表单 → SM2 → `/check` → 二次认证 → `saveFinger`）。
@@ -101,4 +128,8 @@ node --test test/*.test.mjs        # 单测
 
 ## 许可
 
-插件代码由作者自用；`vendor/thu-learn-lib` 为 MIT（保留其版权声明）。不随包分发 `@thu-info/lib`（BSL），也不复制其源码。
+本插件以 [MIT License](LICENSE) 发布，Copyright (c) 2026 hanjc24。
+
+- 打包进 `lib/` 的第三方代码（`@robertying/thu-learn-lib`、`sm-crypto`、`cheerio` 等）仍适用各自的许可证，原文与版权声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。`vendor/thu-learn-lib` 的 MIT 声明保留在 `vendor/thu-learn-lib/LICENSE`。
+- 不随包分发 `@thu-info/lib`（BSL），也不复制其源码。
+- 本项目是非官方项目，与清华大学、网络学堂运营方均无隶属关系；「清华」「Tsinghua」仅用于说明数据来源。

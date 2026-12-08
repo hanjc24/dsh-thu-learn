@@ -16,7 +16,7 @@ DeepSeek Harness 插件，把**清华网络学堂（learn.tsinghua.edu.cn）**�
 
 ```bash
 npm run build                    # esbuild → lib/
-node --test test/*.test.mjs      # 单测（23 个）
+npm test                         # 单测（23 个）
 ```
 
 安装/重载（**不要手改 profile 的 package.json，也不要在 profile 目录跑 pnpm**）：
@@ -26,7 +26,7 @@ plugin_manager install_bundle  target=<本目录绝对路径>
 plugin_manager remove_bundle   target=dsh-thu-learn
 ```
 
-改完代码必须 `remove_bundle` + `install_bundle` 才会加载新的 JS 代际。包名是 `dsh-thu-learn`，目录名可以不同（当前目录叫 `dsh-thuinfo`）。
+改完代码必须 `remove_bundle` + `install_bundle` 才会加载新的 JS 代际。包名是 `dsh-thu-learn`，目录名可以不同（仓库与目录现在都叫 `dsh-thu-learn`）。
 
 ## 目录
 
@@ -79,7 +79,7 @@ plugin_manager remove_bundle   target=dsh-thu-learn
 
 1. 先 `plugin_manager remove_bundle target=dsh-thu-learn`（释放 profile 里的 link）；
 2. 关闭/新建会话（当前会话的 cwd 就是旧目录，改名会让它失效）；
-3. `mv dsh-thuinfo dsh-thu-learn`（新目录名自定）；
+3. `mv <旧目录> dsh-thu-learn`（新目录名自定）；
 4. 在新目录 `npm run build`，再 `install_bundle` 指向新绝对路径；
 5. 凭据键 `thu-learn/account` 与目录无关，**关联不会丢**；
 6. 顺手更新本文件、`README.md`、`docs/DEVELOPMENT.md` 里出现的路径。

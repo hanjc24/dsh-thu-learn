@@ -16,6 +16,12 @@ const shared = {
   sourcemap: true,
   logLevel: 'warning',
   alias: vendorAlias,
+  // 第三方代码（MIT/BSD/ISC/Unlicense）随包分发，许可证原文见 THIRD_PARTY_NOTICES.md；
+  // 'eof' 会把源文件里自带的 /*! ... */ 声明保留到产物末尾。
+  legalComments: 'eof',
+  banner: {
+    js: '/*! dsh-thu-learn | MIT License | bundles third-party code under its own licenses; see THIRD_PARTY_NOTICES.md */',
+  },
   // DSH 的服务由宿主提供，不进包
   external: ['@deepseek-ai/*'],
 };

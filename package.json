@@ -1,9 +1,27 @@
 {
   "name": "dsh-thu-learn",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "DeepSeek Harness plugin: Tsinghua Web Learning (timetable, exams, notices, files, homework) with a one-time campus ID trust bootstrap.",
+  "license": "MIT",
+  "author": "hanjc24",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "tsinghua",
+    "thu",
+    "web-learning",
+    "learn2018"
+  ],
+  "homepage": "https://github.com/hanjc24/dsh-thu-learn#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hanjc24/dsh-thu-learn.git"
+  },
+  "bugs": {
+    "url": "https://github.com/hanjc24/dsh-thu-learn/issues"
+  },
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
@@ -17,7 +35,9 @@
     "docs",
     "icon.svg",
     "AGENTS.md",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "SECURITY.md"
   ],
   "engines": {
     "node": ">=24.9.0",
@@ -39,7 +59,8 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "smoke:trust": "node scripts/smoke-trust.mjs"
+    "test": "node --test test/*.test.mjs",
+    "prepack": "npm run build"
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": "^3.19.0",

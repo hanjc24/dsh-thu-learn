@@ -1,4 +1,4 @@
-/** 凭据记录：密码、指纹、会话都放在 `ctx.credentials` 的 `thuinfo/account` 里。 */
+/** 凭据记录：密码、指纹、会话都放在 `ctx.credentials` 的 `thu-learn/account` 里。 */
 import type { AccountRecord } from './types.ts';
 
 /** 只依赖用到的方法，便于测试时替换；key 由 DSH 的 credentialKey() 生成。 */
