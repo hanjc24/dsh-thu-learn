@@ -574,7 +574,7 @@ export const buildTools = (service: LinkService, config: Config, env: ToolEnv = 
   tools.push({
     name: 'thu_submit_homework',
     description:
-      'Submit or replace the answer of one Web Learning homework. content is plain text, converted to the answer HTML, and replaces the whole answer; omit it to keep the existing answer (required when only adding an attachment). attachmentPath is a file inside the session workspace; removeAttachment deletes the submitted attachment. This is an irreversible write: set dryRun true to preview, and the real call asks the user for approval before sending. It refuses once the deadline (and any late-submission window) has passed.',
+      'Submit or replace the answer of one Web Learning homework. content is plain text, converted to the answer HTML, and replaces the whole answer; omit it to keep the existing answer. attachmentPath is a file inside the session workspace and is uploaded as the homework attachment (one file, as the site allows); it can be sent with or without content. removeAttachment deletes the submitted attachment. This is an irreversible write: set dryRun true to preview, and the real call asks the user for approval before sending. It refuses once the deadline (and any late-submission window) has passed.',
     parameters: {
       type: 'object',
       properties: {
