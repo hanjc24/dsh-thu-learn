@@ -35,7 +35,7 @@ DeepSeek Harness 插件：把清华网络学堂接进 DSH —— **课表、考�
 
 要求 DSH `>=0.2.2-rc.5 <0.3.0`（版本不符时安装会被拒绝，并按提示用 `allow-version` 放行）。**不要手改 profile 的 `package.json`，也不要在 profile 目录跑 pnpm。**
 
-### 从 npm 安装（插件发布后）
+### 从 npm 安装
 
 ```
 plugin_manager install_bundle target=dsh-thu-learn
@@ -47,7 +47,7 @@ plugin_manager install_bundle target=dsh-thu-learn
 dsh plugin --profile web install dsh-thu-learn
 ```
 
-### 从源码安装（尚未发布 npm 版本时用这个）
+### 从源码安装（用未发布的改动或调试时）
 
 ```bash
 git clone https://github.com/hanjc24/dsh-thu-learn.git
@@ -91,6 +91,13 @@ plugin_manager install_bundle target=/绝对路径/dsh-thu-learn
     submit:
       maxAttachmentMB: 50
 ```
+
+下载与附件的上限：
+
+- `download.maxMB`：**单个文件**的上限，默认 200（MB，最小 1）。下载前先看响应的 `Content-Length`，没有这个头就等读完再校验，超限直接失败、不落盘。
+- 文件是整份读进内存再写盘的，调大 `maxMB` 前确认机器内存够用。
+- 一次调用的已知总量另有上限：`thu_download` 的 `maxTotalMB` 参数，默认 500MB。
+- 作业附件是独立配置：`submit.maxAttachmentMB`，默认 50MB。
 
 ## 安全
 
