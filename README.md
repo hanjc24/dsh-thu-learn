@@ -1,0 +1,104 @@
+# dsh-thu-learn
+
+DeepSeek Harness 插件：把清华网络学堂接进 DSH —— **课表、考试、公告、作业、文件、搜索、下载、提交**，外加一个在本机完成的清华 ID 关联页。
+
+## 特性
+
+- **关联页**（设置 → 清华账号）：学号 + 统一身份认证密码 → 二次认证（微信/短信/TOTP）→ 自动登记受信设备与网络学堂会话。全程不经过对话，密码与验证码不进模型上下文。
+- **会话自愈**：保存的密码 + 受信指纹，会话过期自动续期一次；失败才提示重新关联。
+- **只读数据**：课程与上课时间、考试安排（教务日历）、公告列表与正文、作业列表与详情、课程文件（含分类）、跨公告/作业/文件的搜索。
+- **下载**：单文件、`ids` 批量、或按时间范围批量；`dryRun` 先出计划（名称、大小、目标路径），总量超限直接拒绝；落盘限定在会话工作区内，原子写、同名去重。
+- **提交作业**：纯文本转 HTML、可带工作区内附件、可删附件；真提交前请求审批（只认 `allowed-once`），过期或超出补交窗口直接拒绝。
+- **低风险写操作**：公告标记已读（可手动，也可在下载公告附件后自动完成），不走审批。
+- **零第三方运行时依赖**：网络学堂库以快照形式 vendored 并打进 `lib/`；`@thu-info/lib` 不参与主登录，也不随包分发。
+
+## 工具
+
+| 工具 | 作用 |
+|---|---|
+| `thu_status` | 关联状态与会话健康度 |
+| `thu_courses` | 当前学期课程、教师、周次/节次/教室 |
+| `thu_exams` | 期末考试时间与考场（双时区） |
+| `thu_notices` / `thu_notice` | 公告列表（可按时间/未读过滤）/ 正文与附件 |
+| `thu_homework` / `thu_homework_detail` | 作业列表 / 要求、附件、我的提交、评分 |
+| `thu_files` | 课程文件列表（可按时间、分类过滤） |
+| `thu_search` | 跨公告/作业/文件的本地搜索 |
+| `thu_download` | 单文件 / 批量 / 时间范围下载，支持 dry-run |
+| `thu_submit_homework` | 提交或替换作业答案，需审批 |
+
+所有时间都显示为「北京时间 / UTC」两栏；纯日期过滤按北京时间整天、两端含端点。
+
+## 安装
+
+用 DSH 的插件管理器，**不要手改 profile 的 `package.json` 或跑 pnpm**：
+
+```
+plugin_manager install_bundle target=<本目录的绝对路径>
+```
+
+本地代码改动后要重新加载：`remove_bundle` 再 `install_bundle`（同名包替换需要新的模块代际）。安装完成后在 **设置 → 清华账号** 完成关联。
+
+> 包名是 `dsh-thu-learn`，目录名可以不同（当前目录沿用历史的 `dsh-thuinfo`）。改目录名的步骤见 `AGENTS.md`。
+
+## 配置
+
+在 profile 的 `cordis.patch.yml` 里用 `id: thuinfo` 覆盖整行 `config`：
+
+```yaml
+- id: thuinfo
+  name: 'dsh-thu-learn'
+  config:
+    deviceName: DSH
+    cacheSeconds: 300
+    preferredSecondFactor: wechat   # wechat | mobile | totp
+    features:
+      timetable: true
+      notices: true
+      homework: true
+      files: true
+    download:
+      maxMB: 200
+      defaultDir: downloads
+      autoMarkReadOnDownload: true
+    submit:
+      maxAttachmentMB: 50
+```
+
+## 安全
+
+- 密码与 Cookie 存在 DSH 的凭据记录（`~/.dsh/.credentials.yaml`，0600），通过 `ctx.credentials` 读写，不进 `cordis.patch.yml`、不进环境变量、不进日志。
+- 已知边界：DSH 的凭据存储是「不主动暴露」而非「强制隔离」——同一系统用户下的进程（包括 agent 的 shell）理论上可以读到该文件。插件保证的是：不出现在模型上下文、工具返回、配置与工作区里。
+- 下载只写会话工作区（无工作区时回退插件数据目录并标注）；附件只读工作区内文件。
+- 提交作业不可撤销，必须经过审批；标记已读是低风险状态变更，不走审批。
+
+## 开发
+
+```bash
+npm run build                      # esbuild → lib/
+node --test test/*.test.mjs        # 单测
+```
+
+- `src/link/trust.ts`：不依赖 `@thu-info/lib` 的「信任引导」（取登录表单 → SM2 → `/check` → 二次认证 → `saveFinger`）。
+- `src/link/learn.ts`：网络学堂适配层（会话、缓存、下载、提交）。
+- `src/link/service.ts`：关联状态机与会话探活。
+- `vendor/thu-learn-lib/`：网络学堂库快照，修了 SSO 回跳路径与单数字小时（见 `vendor/README.md`）。
+
+交接与硬约定见 `AGENTS.md`；结构、数据流与扩展方式见 `docs/DEVELOPMENT.md`。
+
+## 定位与范围
+
+**课程与考试全覆盖**：课表（教师/周次/节次/教室）、课程公告（列表+正文+附件）、课程文件（分类/下载）、作业（列表+详情+提交）、考试（时间+考场）。
+
+**明确不做**：
+
+- **选课**（CR 系统）——自己操作更稳；
+- **体育场馆预约**——注意体育课本身在课表里，不做的只是场馆预约；
+- **成绩**——需要门户会话，且敏感，默认不碰；
+- **门户通知**——实际有用的通知都在微信群，门户公告噪音大；
+- **图书馆 / 校园卡 / 校园网**——都是门户侧事务，不在“课程”范畴；
+- **主动提醒**——已有企业微信、学校邮箱、learnX 三处通知；
+- **讨论/答疑/问卷/收藏**——网络学堂里使用率低。
+
+## 许可
+
+插件代码由作者自用；`vendor/thu-learn-lib` 为 MIT（保留其版权声明）。不随包分发 `@thu-info/lib`（BSL），也不复制其源码。

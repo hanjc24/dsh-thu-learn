@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Tsinghua account",
+    "description": "Link a Tsinghua campus ID to read Web Learning timetables, exams, notices, homework, and course files, search and download them, and submit homework when needed. Linking happens locally; the password never reaches a conversation.",
+    "detail": "docs/DETAIL.md"
+  }
+}

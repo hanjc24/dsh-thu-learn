@@ -1,0 +1,146 @@
+// Login to Web Learning through id.tsinghua.edu.cn (SSO) and logout.
+
+import { sm2 } from 'sm-crypto';
+
+import type { Session } from './request.ts';
+import { bodyText, discard, isConnectionError } from './request.ts';
+import type { Credential } from './types.ts';
+import { CourseType, FailReason, Language } from './types.ts';
+import * as URLS from './urls.ts';
+import { $, apiError, withoutQuery } from './utils.ts';
+
+/** a `Credential` with everything an SSO login needs */
+export type CompleteCredential = Credential & { username: string; password: string; fingerPrint: string };
+
+/** whether `credential` has a username, a password and a fingerprint */
+export const isComplete = (credential: Credential | undefined): credential is CompleteCredential =>
+  !!credential?.username && !!credential.password && !!credential.fingerPrint;
+
+/**
+ * Sign in to id.tsinghua.edu.cn and get the roaming URL for Web Learning, after
+ * `HelperConfig.clearLoginCookies`.
+ *
+ * The URL comes from the page the ID platform returns: it carries the ticket *and* the
+ * roaming path, which is `/f/` today and was `/b/` before. Rebuilding it from the ticket
+ * would pin a path the platform is free to move.
+ */
+export async function getRoamingUrl(s: Session, credential: CompleteCredential): Promise<string> {
+  const { username, password, fingerPrint, fingerGenPrint = '', fingerGenPrint3 = '' } = credential;
+  // start from the login form without an id.tsinghua.edu.cn session: one left in the cookies may be another user's
+  try {
+    await s.clearLoginCookies?.();
+  } catch (err) {
+    throw apiError(FailReason.ERROR_SETTING_COOKIES, err);
+  }
+
+  let page: string;
+  let pageUrl: string;
+  try {
+    const loginForm = await s.rawFetch(URLS.ID_LOGIN);
+    const body = $(await bodyText(loginForm));
+    const sm2publicKey = body('#sm2publicKey').text().trim();
+
+    const formData = new FormData();
+    formData.append('i_user', username);
+    formData.append('i_pass', '04' + sm2.doEncrypt(password, sm2publicKey));
+    formData.append('singleLogin', 'on');
+    formData.append('fingerPrint', fingerPrint);
+    formData.append('fingerGenPrint', fingerGenPrint);
+    formData.append('fingerGenPrint3', fingerGenPrint3);
+    formData.append('i_captcha', '');
+    const checkResponse = await s.rawFetch(URLS.ID_LOGIN_CHECK, {
+      method: 'POST',
+      body: formData,
+    });
+
+    if (!checkResponse.ok) {
+      discard(checkResponse);
+      throw { code: checkResponse.status, text: checkResponse.statusText };
+    }
+    page = await bodyText(checkResponse);
+    pageUrl = checkResponse.url;
+  } catch (err) {
+    // no answer at all: the device is offline or id.tsinghua.edu.cn is unreachable, not a refused login
+    if (isConnectionError(err)) throw err;
+    throw apiError(FailReason.ERROR_FETCH_FROM_ID, err);
+  }
+
+  // id.tsinghua.edu.cn answers with a page whose only link is the roaming URL (with the ticket), or with the login form
+  // again (with its links to the password reset, guides, phone and mail) for a wrong password
+  const body = $(page);
+  const href = body('a[href*="ticket="]').attr('href');
+  const roamUrl = href ? new URL(href, URLS.ID_PREFIX).toString() : undefined;
+  if (roamUrl) return roamUrl;
+  if (body('#theform, form[action*="/auth/login/check"]').length > 0 && body('#i_pass').length > 0) {
+    throw apiError(FailReason.BAD_CREDENTIAL, textOf(body('#msg_note, .alert-danger')) || undefined);
+  }
+  if (asksSecondFactor(pageUrl, page, textOf(body.root()))) {
+    throw apiError(FailReason.DEVICE_NOT_TRUSTED, withoutQuery(pageUrl) || undefined);
+  }
+  // something else, e.g. a locked account or maintenance: not a wrong password
+  throw apiError(
+    FailReason.ERROR_FETCH_FROM_ID,
+    textOf(body('body').clone().find('script, style').remove().end()).slice(0, 200),
+  );
+}
+
+/**
+ * Whether the answer is the second-factor step (the pages under `/b/doubleAuth/`, where the browser also asks to be
+ * trusted), which id.tsinghua.edu.cn shows instead of the ticket for a device fingerprint it doesn't trust: by the page's
+ * URL after redirects, a link or script to it, or its wording.
+ */
+const asksSecondFactor = (url: string, page: string, text: string) =>
+  /\/b\/doubleAuth\//i.test(url) || /\/b\/doubleAuth\//i.test(page) || /二次认证|双因素认证|two-factor/i.test(text);
+
+const textOf = (el: { text(): string }) => el.text().replace(/\s+/g, ' ').trim();
+
+/** Kept for API compatibility: the ticket alone, for callers that rebuild the URL themselves. */
+export async function getRoamingTicket(s: Session, credential: CompleteCredential): Promise<string> {
+  const roamUrl = await getRoamingUrl(s, credential);
+  const ticket = new URL(roamUrl, URLS.ID_PREFIX).searchParams.get('ticket');
+  if (!ticket) throw apiError(FailReason.INVALID_RESPONSE, 'no ticket in the roaming URL');
+  return ticket;
+}
+
+/** log in with the `CredentialProvider`; `NO_CREDENTIAL` without one, or when it gives an incomplete credential */
+export async function loginWithProvider(s: Session): Promise<void> {
+  const credential = await s.provider?.();
+  if (!isComplete(credential)) throw apiError(FailReason.NO_CREDENTIAL);
+  return login(s, credential);
+}
+
+/** log in through id.tsinghua.edu.cn, then read the CSRF token and the website language from the homepage */
+export async function login(s: Session, credential: CompleteCredential): Promise<void> {
+  const roamUrl = await getRoamingUrl(s, credential);
+
+  const loginResponse = await s.rawFetch(roamUrl);
+  // only the status matters
+  discard(loginResponse);
+  if (!loginResponse.ok) {
+    throw apiError(FailReason.ERROR_ROAMING);
+  }
+  const courseListPageSource: string = await bodyText(await s.rawFetch(URLS.LEARN_HOMEPAGE(CourseType.STUDENT)));
+  const tokenRegex = /^.*&_csrf=(\S*)".*$/gm;
+  const tokenMatches = [...courseListPageSource.matchAll(tokenRegex)];
+  if (tokenMatches.length === 0) {
+    throw apiError(FailReason.INVALID_RESPONSE, 'cannot fetch CSRF token from source');
+  }
+  s.csrfToken = tokenMatches[0][1];
+  // only now, so a failed login leaves the session it didn't replace with that session's fingerprints
+  const { fingerPrint, fingerGenPrint = '', fingerGenPrint3 = '' } = credential;
+  s.fingerprints = { fingerPrint, fingerGenPrint, fingerGenPrint3 };
+  // the homepage loads e.g. `/f/wlxt/common/languagejs?lang=zh_CN&v=845`
+  const langRegex = /\/f\/wlxt\/common\/languagejs\?lang=(zh|en)/g;
+  const langMatches = [...courseListPageSource.matchAll(langRegex)];
+  if (langMatches.length !== 0) s.lang = langMatches[0][1] === 'en' ? Language.EN : Language.ZH;
+}
+
+/**
+ * Log out of Web Learning. The CSRF token and fingerprints are forgotten before the request goes out, so the next
+ * request logs in again even when the logout fails, and a logout answered late never clears a login made since.
+ */
+export async function logout(s: Session): Promise<void> {
+  s.csrfToken = '';
+  s.fingerprints = undefined;
+  discard(await s.rawFetch(URLS.LEARN_LOGOUT, { method: 'POST' }));
+}

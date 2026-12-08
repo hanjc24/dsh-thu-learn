@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Tsinghua Web Learning">
+  <rect width="64" height="64" rx="14" fill="#6b4fbb"/>
+  <path d="M17 19h12.5a5.5 5.5 0 0 1 5.5 5.5V47a4.5 4.5 0 0 0-4.5-4.5H17z" fill="#ffffff" opacity="0.95"/>
+  <path d="M47 19H34.5A5.5 5.5 0 0 0 29 24.5V47a4.5 4.5 0 0 1 4.5-4.5H47z" fill="#ffffff" opacity="0.68"/>
+  <path d="M22 27h8M22 33h8M34 27h8M34 33h8" stroke="#6b4fbb" stroke-width="2" stroke-linecap="round" opacity="0.9"/>
+</svg>

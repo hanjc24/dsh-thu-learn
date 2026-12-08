@@ -1,0 +1,5 @@
+reference/*
+.tmp/
+node_modules/
+lib/
+downloads/
