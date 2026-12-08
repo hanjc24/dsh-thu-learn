@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+      # 发布包必须带许可证与第三方声明；prepack 会顺带重新构建。
+      - name: Check packed files
+        run: |
+          npm pack --dry-run 2>&1 | tee pack.log
+          for file in LICENSE THIRD_PARTY_NOTICES.md SECURITY.md lib/index.js lib/client.js; do
+            grep -q "$file" pack.log || { echo "missing from package: $file"; exit 1; }
+          done

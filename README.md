@@ -1,5 +1,8 @@
 # dsh-thu-learn
 
+[![CI](https://github.com/hanjc24/dsh-thu-learn/actions/workflows/ci.yml/badge.svg)](https://github.com/hanjc24/dsh-thu-learn/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 DeepSeek Harness 插件：把清华网络学堂接进 DSH —— **课表、考试、公告、作业、文件、搜索、下载、提交**，外加一个在本机完成的清华 ID 关联页。
 
 ## 特性
