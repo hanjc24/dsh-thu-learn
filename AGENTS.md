@@ -84,7 +84,16 @@ plugin_manager remove_bundle   target=dsh-thu-learn
 5. 凭据键 `thu-learn/account` 与目录无关，**关联不会丢**；
 6. 顺手更新本文件、`README.md`、`docs/DEVELOPMENT.md` 里出现的路径。
 
-## 已知未验证
+## 验证状态
 
-- **真实作业提交**（审批 → 发送）还没跑过；`dryRun` 和截止拦截已验证。
-- Desktop 版未实测；依赖的 DSH 版本必须 ≥ 0.2.2-rc.5。
+已实测：
+
+- 关联流程（学号 + 密码 + 二次认证 → 受信设备 → 网络学堂会话）；
+- 真实作业提交（审批 → 发送），不再只是 `dryRun`；
+- Desktop 0.2.2-rc.5 上通过 npm 安装并正常使用。
+
+仍未覆盖：
+
+- DSH 0.3.x 与 Desktop 新版本（`engines.dsh` 未放宽）；
+- 国内镜像源（npmmirror）的安装路径；
+- 多账号 / 多设备切换。
