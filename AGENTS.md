@@ -89,11 +89,13 @@ plugin_manager remove_bundle   target=dsh-thu-learn
 已实测：
 
 - 关联流程（学号 + 密码 + 二次认证 → 受信设备 → 网络学堂会话）；
-- 真实作业提交（审批 → 发送），不再只是 `dryRun`；
-- Desktop 0.2.2-rc.5 上通过 npm 安装并正常使用。
+- 真实作业提交（审批 → 发送），纯文本和带附件两条路都走过；
+- Desktop 0.2.2-rc.5：Linux 与 Windows 上都通过 npm 安装，关联和工具正常。
 
 仍未覆盖：
 
+- 会话过期后的静默重登（只验证过探活成功，没验证 cookie 失效后的自动重登）；
+- 批量 / 时间范围下载（未专门回归）；
 - DSH 0.3.x 与 Desktop 新版本（`engines.dsh` 未放宽）；
 - 国内镜像源（npmmirror）的安装路径；
 - 多账号 / 多设备切换。
