@@ -54,7 +54,7 @@ plugin_manager remove_bundle   target=dsh-thu-learn
 5. **下载只能写会话工作区**：cwd 来自 `sandboxPolicy.resolve({session}).workspaceRoot`；没有就回退 `$DSH_HOME/data/dsh-thu-learn` 并在结果里标注。不要用 `process.cwd()` 或猜 `Session` 结构。
 6. **时间显示两栏**：`北京时间 / UTC(Z)`。计算用固定 `+08:00`，不要依赖宿主时区。
 7. **客户端文件原样拷贝**，不要用 esbuild 打包 `src/client/index.js`，它必须是模板里的 `window.__ModuleLoader__.load` 形态。
-8. **`engines.dsh` 锁在 `>=0.2.2-rc.5 <0.3.0`**。升级 DSH 到新的预发布时，先跑回归再改范围。
+8. **`engines.dsh` 只设下限 `>=0.2.2-rc.5`，不设上界**。让新的 DSH 预发布能直接装上、直接暴露问题；但每次升级 DSH 后必须跑下面的「升级 DSH 后的 3 分钟回归」，不通过就把上界加回去。
 
 ## 升级 DSH 后的 3 分钟回归
 
@@ -90,12 +90,13 @@ plugin_manager remove_bundle   target=dsh-thu-learn
 
 - 关联流程（学号 + 密码 + 二次认证 → 受信设备 → 网络学堂会话）；
 - 真实作业提交（审批 → 发送），纯文本和带附件两条路都走过；
-- Desktop 0.2.2-rc.5：Linux 与 Windows 上都通过 npm 安装，关联和工具正常。
+- Desktop 0.2.2-rc.5：Linux 与 Windows 上都通过 npm 安装，关联和工具正常；
+- DSH `0.3.0-rc.1`（2026-12-13）：能力自检五项全可用、11 个工具全部实测通过（课表 9 门 / 考试 3 场 / 公告 21 条 / 作业 42 条 / 文件 136 个 / 搜索命中 7 条）、真实下载 371 KB pptx 落到会话工作区而非回退目录、`thu_submit_homework` dry-run 与新版 `approval.request` 契约对齐、GUI 里 `settings.section` 注册为 `dsh-thu-learn`（order 60）；全程无版本豁免。
 
 仍未覆盖：
 
 - 会话过期后的静默重登（只验证过探活成功，没验证 cookie 失效后的自动重登）；
 - 批量 / 时间范围下载（未专门回归）；
-- DSH 0.3.x 与 Desktop 新版本（`engines.dsh` 未放宽）；
+- Desktop 新版本内嵌的 DSH（npm 安装的 `0.2.2-rc.5`、`0.3.0-rc.1` 之外）；
 - 国内镜像源（npmmirror）的安装路径；
 - 多账号 / 多设备切换。

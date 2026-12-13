@@ -33,7 +33,7 @@ DeepSeek Harness 插件：把清华网络学堂接进 DSH —— **课表、考�
 
 ## 安装
 
-要求 DSH `>=0.2.2-rc.5 <0.3.0`（版本不符时安装会被拒绝，并按提示用 `allow-version` 放行）。**不要手改 profile 的 `package.json`，也不要在 profile 目录跑 pnpm。**
+要求 DSH `>=0.2.2-rc.5`（不设上界；`0.2.2-rc.5` 与 `0.3.0-rc.1` 已实测，其他版本请按 `AGENTS.md` 的回归清单自测）。版本不符时安装会被拒绝，并按提示用 `allow-version` 放行。**不要手改 profile 的 `package.json`，也不要在 profile 目录跑 pnpm。**
 
 ### 从 npm 安装
 

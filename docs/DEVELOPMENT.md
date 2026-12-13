@@ -123,7 +123,7 @@ node --test test/*.test.mjs
 
 ## 9. 兼容性
 
-- 只测过 DSH `0.2.2-rc.5`（Node 24.19）；`engines.dsh` 锁 `>=0.2.2-rc.5 <0.3.0`；
+- 测过 DSH `0.2.2-rc.5`（Node 24.19）与 `0.3.0-rc.1`；`engines.dsh` 只设下限 `>=0.2.2-rc.5`，不设上界；
 - 依赖的接口在 0.1.7-rc.2 → 0.2.2-rc.5 的升级记录里没有破坏性变更（`tools.register` 只加了可选 `when`）；
 - 最可能变的是 `connection.fetch` 传输层与 `sandboxPolicy.resolve`，升级时优先回归这两处；
 - Desktop 未实测；其内嵌 DSH 版本必须 ≥ 0.2.2-rc.5。

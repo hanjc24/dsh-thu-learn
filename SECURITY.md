@@ -3,8 +3,8 @@
 ## Supported versions
 
 The latest published version of `dsh-thu-learn` receives fixes. `engines.dsh`
-pins the DeepSeek Harness range the plugin was tested against; running it on an
-untested DSH release is unsupported.
+sets the minimum DeepSeek Harness version the plugin was tested against;
+running it on an untested DSH release is unsupported.
 
 ## Reporting a vulnerability
 
