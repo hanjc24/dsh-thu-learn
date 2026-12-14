@@ -1,4 +1,11 @@
-/** 关联页用的受认证 HTTP 路由：挂在 DSH 的 connection Fetch 通道上，不另起服务。 */
+/**
+ * 关联页用的受认证 HTTP 路由：挂在 DSH 的 connection Fetch 通道上，不另起服务。
+ *
+ * 鉴权交给 DSH：这些路由只在已认证的 `/api` 载体上分发，且共享 Fetch 处理器只把
+ * `owner` principal 的请求交给路由（0.2.2 与 0.3.x 都如此）。这里不再调用
+ * `connection.admit()`——0.3 起 Cordis 要求调用方先注入 `connection.authentication`，
+ * 而 0.2.2 没有这个子服务，重复校验反而会让路由在 0.2.2 或 0.3 上失效。
+ */
 import type { LinkService } from '../link/service.ts';
 
 type Handler = (request: Request) => Promise<Response>;
@@ -12,7 +19,6 @@ interface FetchRoute {
 
 interface ConnectionLike {
   fetch?: { register: (route: FetchRoute) => () => Promise<void> };
-  admit?: (request: unknown) => { rejection?: 401 | 403 };
 }
 
 const json = (status: number, body: unknown): Response =>
@@ -41,14 +47,6 @@ export function installRoutes(
       log('connection.fetch 不可用：关联页路由未挂载（DSH 版本过旧？）');
       return;
     }
-
-    const guard = (request: Request): Response | undefined => {
-      const admission = connection?.admit?.(request);
-      if (!admission || admission.rejection !== undefined) {
-        return json(admission?.rejection ?? 403, { ok: false, error: 'unauthorized' });
-      }
-      return undefined;
-    };
 
     const routes: Array<{ path: string; methods: string[]; handler: Handler }> = [
       {
@@ -122,8 +120,6 @@ export function installRoutes(
           methods: route.methods,
           requestBody: 'buffered',
           fetch: async (request: Request) => {
-            const denied = guard(request);
-            if (denied) return denied;
             try {
               return await route.handler(request);
             } catch (error) {
