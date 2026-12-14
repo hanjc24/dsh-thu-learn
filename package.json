@@ -1,6 +1,6 @@
 {
   "name": "dsh-thu-learn",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "DeepSeek Harness plugin: Tsinghua Web Learning (timetable, exams, notices, files, homework) with a one-time campus ID trust bootstrap.",
   "license": "MIT",
