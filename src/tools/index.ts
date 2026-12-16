@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import type { LinkService } from '../link/service.ts';
 import type { Config } from '../config.ts';
 import { pluginDataRoot, previewDownloadPath, resolveInside, saveDownload } from '../link/save.ts';
+import { formatCourseFileName } from '../link/text.ts';
 import { parseBound, parseSizeText, withinBounds } from './filters.ts';
 
 type ToolDefinition = {
@@ -149,9 +150,10 @@ export const buildTools = (service: LinkService, config: Config, env: ToolEnv = 
   };
 
   const tools: ToolDefinition[] = [status];
-  if (!config.features.timetable && !config.features.notices && !config.features.homework) return tools;
+  const { timetable, notices, homework, files } = config.features;
+  if (!timetable && !notices && !homework && !files) return tools;
 
-  if (config.features.timetable) {
+  if (timetable) {
     tools.push({
       name: 'thu_courses',
       description:
@@ -305,370 +307,404 @@ export const buildTools = (service: LinkService, config: Config, env: ToolEnv = 
   }
 
   // 跨公告/作业/文件的本地搜索（列表有缓存，首次会扫一遍所有课程）
-  tools.push({
-    name: 'thu_search',
-    description:
-      'Search Web Learning notices, homework, and files by keyword across the current semester. scope defaults to all; courseId narrows it; since/until filter by each item\'s own time (publish time, deadline, upload time; both bounds inclusive, a bare YYYY-MM-DD means that whole Beijing day). Matches notice title/publisher/attachment, homework title, and file title/category. Results carry type, id, course and time so a detail or download tool can follow up.',
-    parameters: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Keyword, case-insensitive.' },
-        scope: { type: 'string', enum: ['all', 'notices', 'homework', 'files'], description: 'What to search; default all.' },
-        courseId: { type: 'string', description: 'Narrow the search to one course.' },
-        since: { type: 'string', description: 'Inclusive lower bound on the item time.' },
-        until: { type: 'string', description: 'Inclusive upper bound on the item time.' },
-        limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum matches (default 20).' },
+  const searchableScopes: Array<'notices' | 'homework' | 'files'> = [];
+  if (notices) searchableScopes.push('notices');
+  if (homework) searchableScopes.push('homework');
+  if (files) searchableScopes.push('files');
+
+  if (searchableScopes.length > 0) {
+    tools.push({
+      name: 'thu_search',
+      description:
+        'Search Web Learning notices, homework, and files by keyword across the current semester. scope defaults to all; courseId narrows it; since/until filter by each item\'s own time (publish time, deadline, upload time; both bounds inclusive, a bare YYYY-MM-DD means that whole Beijing day). Matches notice title/publisher/attachment, homework title, and file title/category. Results carry type, id, course and time so a detail or download tool can follow up.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Keyword, case-insensitive.' },
+          scope: { type: 'string', enum: ['all', ...searchableScopes], description: 'What to search; default all.' },
+          courseId: { type: 'string', description: 'Narrow the search to one course.' },
+          since: { type: 'string', description: 'Inclusive lower bound on the item time.' },
+          until: { type: 'string', description: 'Inclusive upper bound on the item time.' },
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum matches (default 20).' },
+        },
+        required: ['query'],
+        additionalProperties: false,
       },
-      required: ['query'],
-      additionalProperties: false,
-    },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => {
-        const data = value as { query: string; scope: string; total: number; matches: Array<{ type: string; courseName: string; title: string; time?: string; extra?: string; id: string }> };
-        const label: Record<string, string> = { notice: '公告', homework: '作业', file: '文件' };
-        if (!data.matches.length) return text(`没有找到匹配「${data.query}」的内容（范围：${data.scope}）。`);
-        const lines = [`匹配「${data.query}」共 ${data.total} 条（显示 ${data.matches.length} 条）：`];
-        for (const match of data.matches) {
-          const meta = [match.time ? formatDual(match.time) : '', match.extra].filter(Boolean).join('，');
-          lines.push(`- [${label[match.type] ?? match.type}] ${match.courseName} · ${match.title}${meta ? `（${meta}）` : ''} id=${match.id}`);
-        }
-        return text(lines.join('\n'));
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => {
+          const data = value as { query: string; scope: string; total: number; matches: Array<{ type: string; courseName: string; title: string; time?: string; extra?: string; id: string }> };
+          const label: Record<string, string> = { notice: '公告', homework: '作业', file: '文件' };
+          if (!data.matches.length) return text(`没有找到匹配「${data.query}」的内容（范围：${data.scope}）。`);
+          const lines = [`匹配「${data.query}」共 ${data.total} 条（显示 ${data.matches.length} 条）：`];
+          for (const match of data.matches) {
+            const meta = [match.time ? formatDual(match.time) : '', match.extra].filter(Boolean).join('，');
+            lines.push(`- [${label[match.type] ?? match.type}] ${match.courseName} · ${match.title}${meta ? `（${meta}）` : ''} id=${match.id}`);
+          }
+          return text(lines.join('\n'));
+        },
       },
-    },
-    timeoutMs: 180_000,
-    async execute(args) {
-      const input = (args ?? {}) as {
-        query: string;
-        scope?: 'all' | 'notices' | 'homework' | 'files';
-        courseId?: string;
-        since?: string;
-        until?: string;
-        limit?: number;
-      };
-      const query = String(input.query ?? '').trim();
-      if (!query) throw new Error('搜索词不能为空。');
-      const needle = query.toLowerCase();
-      const scope = input.scope ?? 'all';
-      const since = parseBound(input.since, 'start');
-      const until = parseBound(input.until, 'end');
-      type Match = { type: 'notice' | 'homework' | 'file'; id: string; courseId: string; courseName: string; title: string; time?: string; extra?: string };
-      const matches: Match[] = [];
-      if (scope === 'all' || scope === 'notices') {
-        for (const notice of await service.getNotices(input.courseId)) {
-          if (!withinBounds(notice.publishTime, since, until)) continue;
-          const haystack = [notice.title, notice.publisher, notice.attachment, notice.courseName].join(' ').toLowerCase();
-          if (!haystack.includes(needle)) continue;
-          matches.push({ type: 'notice', id: notice.id, courseId: notice.courseId, courseName: notice.courseName, title: notice.title, time: notice.publishTime, extra: notice.hasRead ? '已读' : '未读' });
+      timeoutMs: 180_000,
+      async execute(args) {
+        const input = (args ?? {}) as {
+          query: string;
+          scope?: 'all' | 'notices' | 'homework' | 'files';
+          courseId?: string;
+          since?: string;
+          until?: string;
+          limit?: number;
+        };
+        const query = String(input.query ?? '').trim();
+        if (!query) throw new Error('搜索词不能为空。');
+        const needle = query.toLowerCase();
+        const scope = input.scope ?? 'all';
+        if (scope !== 'all' && !searchableScopes.includes(scope)) {
+          const scopeLabel: Record<'notices' | 'homework' | 'files', string> = {
+            notices: '公告',
+            homework: '作业',
+            files: '课程文件',
+          };
+          throw new Error(`当前配置已关闭「${scopeLabel[scope] ?? scope}」功能，无法搜索该范围。`);
         }
-      }
-      if (scope === 'all' || scope === 'homework') {
-        for (const item of await service.getHomework(input.courseId)) {
-          if (!withinBounds(item.deadline, since, until)) continue;
-          const haystack = [item.title, item.courseName].join(' ').toLowerCase();
-          if (!haystack.includes(needle)) continue;
-          matches.push({ type: 'homework', id: item.id, courseId: item.courseId, courseName: item.courseName, title: item.title, time: item.deadline, extra: item.submitted ? '已提交' : '未提交' });
+        const since = parseBound(input.since, 'start');
+        const until = parseBound(input.until, 'end');
+        type Match = { type: 'notice' | 'homework' | 'file'; id: string; courseId: string; courseName: string; title: string; time?: string; extra?: string };
+        const matches: Match[] = [];
+        if (notices && (scope === 'all' || scope === 'notices')) {
+          for (const notice of await service.getNotices(input.courseId)) {
+            if (!withinBounds(notice.publishTime, since, until)) continue;
+            const haystack = [notice.title, notice.publisher, notice.attachment, notice.courseName].join(' ').toLowerCase();
+            if (!haystack.includes(needle)) continue;
+            matches.push({ type: 'notice', id: notice.id, courseId: notice.courseId, courseName: notice.courseName, title: notice.title, time: notice.publishTime, extra: notice.hasRead ? '已读' : '未读' });
+          }
         }
-      }
-      if (scope === 'all' || scope === 'files') {
-        for (const file of await service.getFiles(input.courseId)) {
-          if (!withinBounds(file.uploadTime, since, until)) continue;
-          const haystack = [file.title, file.courseName, file.category?.title].join(' ').toLowerCase();
-          if (!haystack.includes(needle)) continue;
-          matches.push({ type: 'file', id: file.id, courseId: file.courseId, courseName: file.courseName, title: file.title, time: file.uploadTime, extra: file.category?.title });
+        if (homework && (scope === 'all' || scope === 'homework')) {
+          for (const item of await service.getHomework(input.courseId)) {
+            if (!withinBounds(item.deadline, since, until)) continue;
+            const haystack = [item.title, item.courseName].join(' ').toLowerCase();
+            if (!haystack.includes(needle)) continue;
+            matches.push({ type: 'homework', id: item.id, courseId: item.courseId, courseName: item.courseName, title: item.title, time: item.deadline, extra: item.submitted ? '已提交' : '未提交' });
+          }
         }
-      }
-      matches.sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));
-      return clean({ query, scope, total: matches.length, matches: matches.slice(0, input.limit ?? 20) });
-    },
-  });
+        if (files && (scope === 'all' || scope === 'files')) {
+          for (const file of await service.getFiles(input.courseId)) {
+            if (!withinBounds(file.uploadTime, since, until)) continue;
+            const haystack = [file.title, file.courseName, file.category?.title].join(' ').toLowerCase();
+            if (!haystack.includes(needle)) continue;
+            matches.push({ type: 'file', id: file.id, courseId: file.courseId, courseName: file.courseName, title: file.title, time: file.uploadTime, extra: file.category?.title });
+          }
+        }
+        matches.sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? '')));
+        return clean({ query, scope, total: matches.length, matches: matches.slice(0, input.limit ?? 20) });
+      },
+    });
+  }
 
   // 下载：id / ids / 时间范围三选一；dryRun 先出计划，确认后再执行
-  tools.push({
-    name: 'thu_download',
-    description:
-      'Download Web Learning assets into a directory of the session workspace. Select exactly one of: id (one file), ids (a list), or since/until (a time range, both bounds inclusive; a bare YYYY-MM-DD means that whole Beijing day). Set dryRun true to get the plan — names, sizes, target paths — without downloading, then call again with dryRun false to execute. Batch calls must name directory; a known total above maxTotalMB is refused with the plan. The time range filters course files by upload time and notice attachments by publish time; homework attachments need ids.',
-    parameters: {
-      type: 'object',
-      properties: {
-        source: { type: 'string', enum: ['course-file', 'notice-attachment', 'homework-attachment'] },
-        id: { type: 'string', description: 'One fileId / noticeId / homeworkId.' },
-        ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50, description: 'Several ids of the same source.' },
-        since: { type: 'string', description: 'Inclusive lower bound: YYYY-MM-DD (the whole Beijing day) or ISO time with an offset.' },
-        until: { type: 'string', description: 'Inclusive upper bound: YYYY-MM-DD (the whole Beijing day) or ISO time with an offset.' },
-        courseId: { type: 'string', description: 'Narrow the scan to one course.' },
-        which: { type: 'string', enum: ['assignment', 'submitted', 'grade', 'answer'], description: 'Homework attachment kind; default assignment.' },
-        directory: { type: 'string', description: 'Target directory relative to the session workspace; required for ids or a time range.' },
-        filename: { type: 'string', description: 'Saved name; only with id.' },
-        overwrite: { type: 'boolean', description: 'Replace existing files instead of adding a numbered suffix.' },
-        markRead: { type: 'boolean', description: 'For notice attachments, mark the notice read after a successful download (default true).' },
-        dryRun: { type: 'boolean', description: 'Return the plan without downloading.' },
-        maxTotalMB: { type: 'number', minimum: 1, description: 'Refuse the call when the known total exceeds this (default 500).' },
+  const downloadSources: Array<'course-file' | 'notice-attachment' | 'homework-attachment'> = [];
+  if (files) downloadSources.push('course-file');
+  if (notices) downloadSources.push('notice-attachment');
+  if (homework) downloadSources.push('homework-attachment');
+
+  if (downloadSources.length > 0) {
+    tools.push({
+      name: 'thu_download',
+      description:
+        'Download Web Learning assets into a directory of the session workspace. Select exactly one of: id (one file), ids (a list), or since/until (a time range, both bounds inclusive; a bare YYYY-MM-DD means that whole Beijing day). Set dryRun true to get the plan — names, sizes, target paths — without downloading, then call again with dryRun false to execute. Batch calls must name directory; a known total above maxTotalMB is refused with the plan. The time range filters course files by upload time and notice attachments by publish time; homework attachments need ids.',
+      parameters: {
+        type: 'object',
+        properties: {
+          source: { type: 'string', enum: downloadSources },
+          id: { type: 'string', description: 'One fileId / noticeId / homeworkId.' },
+          ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50, description: 'Several ids of the same source.' },
+          since: { type: 'string', description: 'Inclusive lower bound: YYYY-MM-DD (the whole Beijing day) or ISO time with an offset.' },
+          until: { type: 'string', description: 'Inclusive upper bound: YYYY-MM-DD (the whole Beijing day) or ISO time with an offset.' },
+          courseId: { type: 'string', description: 'Narrow the scan to one course.' },
+          which: { type: 'string', enum: ['assignment', 'submitted', 'grade', 'answer'], description: 'Homework attachment kind; default assignment.' },
+          directory: { type: 'string', description: 'Target directory relative to the session workspace; required for ids or a time range.' },
+          filename: { type: 'string', description: 'Saved name; only with id.' },
+          overwrite: { type: 'boolean', description: 'Replace existing files instead of adding a numbered suffix.' },
+          markRead: { type: 'boolean', description: 'For notice attachments, mark the notice read after a successful download (default true).' },
+          dryRun: { type: 'boolean', description: 'Return the plan without downloading.' },
+          maxTotalMB: { type: 'number', minimum: 1, description: 'Refuse the call when the known total exceeds this (default 500).' },
+        },
+        required: ['source'],
+        additionalProperties: false,
       },
-      required: ['source'],
-      additionalProperties: false,
-    },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => {
-        const data = value as {
-          dryRun: boolean; directory: string; count: number; totalBytes: number; unknownSizes: number;
-          saved?: number; failed?: number;
-          items: Array<{ id: string; name?: string; course?: string; status: string; sizeBytes?: number; sizeText?: string; relativePath?: string; error?: string }>;
-        };
-        const size = (item: { sizeBytes?: number; sizeText?: string }): string =>
-          item.sizeBytes !== undefined ? formatBytes(item.sizeBytes) : item.sizeText ?? '大小未知';
-        if (data.dryRun) {
-          const lines = [`将下载 ${data.count} 个文件到 ${data.directory}/，已知总量 ${formatBytes(data.totalBytes)}${data.unknownSizes ? `（${data.unknownSizes} 个大小未知）` : ''}：`];
-          for (const item of data.items) {
-            lines.push(`- ${item.course ? `[${item.course}] ` : ''}${item.name ?? item.id}（${size(item)}）→ ${item.relativePath}`);
-          }
-          lines.push('确认后把 dryRun 设为 false 再调用一次。');
-          return text(lines.join('\n'));
-        }
-        const marked = (data as { markedRead?: number }).markedRead ? `，已标记 ${(data as { markedRead?: number }).markedRead} 条公告为已读` : '';
-        const lines = [`完成：已保存 ${data.saved ?? 0} 个，失败 ${data.failed ?? 0} 个（${formatBytes(data.totalBytes)}）${marked}：`];
-        for (const item of data.items) {
-          if (item.status === 'saved') lines.push(`- ${item.relativePath}（${size(item)}）`);
-          else lines.push(`- ${item.course ? `[${item.course}] ` : ''}${item.name ?? item.id}：失败 ${item.error ?? '未知错误'}`);
-        }
-        return text(lines.join('\n'));
-      },
-    },
-    timeoutMs: 600_000,
-    async execute(args, exec) {
-      const input = (args ?? {}) as {
-        source: 'course-file' | 'notice-attachment' | 'homework-attachment';
-        id?: string;
-        ids?: string[];
-        since?: string;
-        until?: string;
-        courseId?: string;
-        which?: 'assignment' | 'submitted' | 'grade' | 'answer';
-        directory?: string;
-        filename?: string;
-        overwrite?: boolean;
-        markRead?: boolean;
-        dryRun?: boolean;
-        maxTotalMB?: number;
-      };
-      const hasId = typeof input.id === 'string' && input.id !== '';
-      const hasIds = Array.isArray(input.ids) && input.ids.length > 0;
-      const hasRange = Boolean(input.since ?? input.until);
-      if ([hasId, hasIds, hasRange].filter(Boolean).length !== 1) {
-        throw new Error('id、ids、since/until 三者必须且只能给一个。');
-      }
-      if (input.filename && !hasId) throw new Error('filename 只能与 id 一起使用。');
-      if (hasRange && input.source === 'homework-attachment') {
-        throw new Error('作业附件不支持按时间筛选，请用 ids 指定。');
-      }
-      if ((hasIds || hasRange) && !input.directory) {
-        throw new Error('批量下载必须指定 directory（避免一次倒进默认目录）。');
-      }
-      const since = parseBound(input.since, 'start');
-      const until = parseBound(input.until, 'end');
-      const cwd = env.resolveCwd?.(exec);
-      const directory = input.directory ?? config.download.defaultDir;
-      const maxTotalBytes = (input.maxTotalMB ?? 500) * 1024 * 1024;
-
-      type Candidate = { id: string; name?: string; sizeText?: string; rawSize?: number; courseName?: string };
-      let candidates: Candidate[] = [];
-      if (hasId) {
-        candidates = [{ id: input.id as string }];
-      } else if (hasIds) {
-        candidates = (input.ids as string[]).map((id) => ({ id }));
-      } else if (input.source === 'course-file') {
-        const files = await service.getFiles(input.courseId);
-        candidates = files
-          .filter((file) => withinBounds(file.uploadTime, since, until))
-          .map((file) => {
-            const ext = file.fileType ? `.${file.fileType}` : '';
-            const name = ext && !file.title.endsWith(ext) ? `${file.title}${ext}` : file.title;
-            return { id: file.id, name, sizeText: file.size, rawSize: file.rawSize, courseName: file.courseName };
-          });
-      } else {
-        const notices = await service.getNotices(input.courseId);
-        candidates = notices
-          .filter((notice) => Boolean(notice.attachment) && withinBounds(notice.publishTime, since, until))
-          .map((notice) => ({ id: notice.id, name: notice.attachment, courseName: notice.courseName }));
-      }
-      if (candidates.length === 0) throw new Error('没有符合条件的资源。');
-      if (candidates.length > 50) throw new Error(`一次最多 50 个，当前 ${candidates.length} 个；请收窄范围或分批。`);
-
-      const resolved: Candidate[] = [];
-      for (const candidate of candidates) {
-        if (candidate.name && (candidate.rawSize !== undefined || candidate.sizeText !== undefined)) {
-          resolved.push(candidate);
-          continue;
-        }
-        const info = await service.resolveResourceInfo(input.source, candidate.id, input.courseId, input.which);
-        resolved.push({ ...candidate, ...info });
-      }
-
-      const knownTotal = resolved.reduce((sum, item) => sum + (item.rawSize ?? parseSizeText(item.sizeText) ?? 0), 0);
-      const unknownSizes = resolved.filter((item) => item.rawSize === undefined && parseSizeText(item.sizeText) === undefined).length;
-      if (knownTotal > maxTotalBytes) {
-        throw new Error(`预计已知总量 ${formatBytes(knownTotal)} 超过 maxTotalMB=${input.maxTotalMB ?? 500}；请收窄范围，或调高上限后重试。`);
-      }
-
-      if (input.dryRun) {
-        const items = resolved.map((item) => {
-          const preview = previewDownloadPath({
-            cwd,
-            directory,
-            filename: hasId ? (input.filename ?? item.name) : item.name,
-            fallbackRoot: pluginDataRoot(),
-          });
-          return {
-            id: item.id,
-            name: item.name,
-            course: item.courseName,
-            sizeBytes: item.rawSize,
-            sizeText: item.sizeText,
-            relativePath: preview.relativePath,
-            status: 'planned',
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => {
+          const data = value as {
+            dryRun: boolean; directory: string; count: number; totalBytes: number; unknownSizes: number;
+            saved?: number; failed?: number;
+            items: Array<{ id: string; name?: string; course?: string; status: string; sizeBytes?: number; sizeText?: string; relativePath?: string; error?: string }>;
           };
-        });
-        return clean({ dryRun: true, source: input.source, directory, count: resolved.length, totalBytes: knownTotal, unknownSizes, items });
-      }
-
-      const items: Array<Record<string, unknown>> = [];
-      let saved = 0;
-      let failed = 0;
-      let totalBytes = 0;
-      let markedRead = 0;
-      for (const item of resolved) {
-        try {
-          const resource = await service.downloadResource(input.source, item.id, input.courseId, input.which, config.download.maxMB * 1024 * 1024);
-          const written = await saveDownload({
-            cwd,
-            directory,
-            filename: hasId ? (input.filename ?? resource.name) : resource.name,
-            bytes: resource.bytes,
-            overwrite: input.overwrite,
-            fallbackRoot: pluginDataRoot(),
-          });
-          saved += 1;
-          totalBytes += written.size;
-          let didMark = false;
-          if (input.source === 'notice-attachment' && config.download.autoMarkReadOnDownload && input.markRead !== false) {
-            try {
-              await service.markNoticeRead(item.id, input.courseId);
-              didMark = true;
-              markedRead += 1;
-            } catch {
-              // 标记已读失败不影响下载结果
+          const size = (item: { sizeBytes?: number; sizeText?: string }): string =>
+            item.sizeBytes !== undefined ? formatBytes(item.sizeBytes) : item.sizeText ?? '大小未知';
+          if (data.dryRun) {
+            const lines = [`将下载 ${data.count} 个文件到 ${data.directory}/，已知总量 ${formatBytes(data.totalBytes)}${data.unknownSizes ? `（${data.unknownSizes} 个大小未知）` : ''}：`];
+            for (const item of data.items) {
+              lines.push(`- ${item.course ? `[${item.course}] ` : ''}${item.name ?? item.id}（${size(item)}）→ ${item.relativePath}`);
             }
+            lines.push('确认后把 dryRun 设为 false 再调用一次。');
+            return text(lines.join('\n'));
           }
-          items.push({ id: item.id, name: written.name, course: resource.courseName, sizeBytes: written.size, relativePath: written.relativePath, status: 'saved', markedRead: didMark });
-        } catch (error) {
-          failed += 1;
-          items.push({ id: item.id, name: item.name, course: item.courseName, status: 'failed', error: error instanceof Error ? error.message : String(error) });
+          const marked = (data as { markedRead?: number }).markedRead ? `，已标记 ${(data as { markedRead?: number }).markedRead} 条公告为已读` : '';
+          const lines = [`完成：已保存 ${data.saved ?? 0} 个，失败 ${data.failed ?? 0} 个（${formatBytes(data.totalBytes)}）${marked}：`];
+          for (const item of data.items) {
+            if (item.status === 'saved') lines.push(`- ${item.relativePath}（${size(item)}）`);
+            else lines.push(`- ${item.course ? `[${item.course}] ` : ''}${item.name ?? item.id}：失败 ${item.error ?? '未知错误'}`);
+          }
+          return text(lines.join('\n'));
+        },
+      },
+      timeoutMs: 600_000,
+      async execute(args, exec) {
+        const input = (args ?? {}) as {
+          source: 'course-file' | 'notice-attachment' | 'homework-attachment';
+          id?: string;
+          ids?: string[];
+          since?: string;
+          until?: string;
+          courseId?: string;
+          which?: 'assignment' | 'submitted' | 'grade' | 'answer';
+          directory?: string;
+          filename?: string;
+          overwrite?: boolean;
+          markRead?: boolean;
+          dryRun?: boolean;
+          maxTotalMB?: number;
+        };
+        if (!downloadSources.includes(input.source)) {
+          const sourceLabel: Record<'course-file' | 'notice-attachment' | 'homework-attachment', string> = {
+            'course-file': '课程文件',
+            'notice-attachment': '公告',
+            'homework-attachment': '作业',
+          };
+          throw new Error(`当前配置已关闭「${sourceLabel[input.source] ?? input.source}」功能，无法下载该类资源。`);
         }
-      }
-      return clean({ dryRun: false, source: input.source, directory, count: resolved.length, saved, failed, totalBytes, unknownSizes, markedRead, items });
-    },
-  });
+        const hasId = typeof input.id === 'string' && input.id !== '';
+        const hasIds = Array.isArray(input.ids) && input.ids.length > 0;
+        const hasRange = Boolean(input.since ?? input.until);
+        if ([hasId, hasIds, hasRange].filter(Boolean).length !== 1) {
+          throw new Error('id、ids、since/until 三者必须且只能给一个。');
+        }
+        if (input.filename && !hasId) throw new Error('filename 只能与 id 一起使用。');
+        if (hasRange && input.source === 'homework-attachment') {
+          throw new Error('作业附件不支持按时间筛选，请用 ids 指定。');
+        }
+        if ((hasIds || hasRange) && !input.directory) {
+          throw new Error('批量下载必须指定 directory（避免一次倒进默认目录）。');
+        }
+        const since = parseBound(input.since, 'start');
+        const until = parseBound(input.until, 'end');
+        const cwd = env.resolveCwd?.(exec);
+        const directory = input.directory ?? config.download.defaultDir;
+        const maxTotalBytes = (input.maxTotalMB ?? 500) * 1024 * 1024;
+
+        type Candidate = { id: string; name?: string; sizeText?: string; rawSize?: number; courseName?: string };
+        let candidates: Candidate[] = [];
+        if (hasId) {
+          candidates = [{ id: input.id as string }];
+        } else if (hasIds) {
+          candidates = (input.ids as string[]).map((id) => ({ id }));
+        } else if (input.source === 'course-file') {
+          const filesList = await service.getFiles(input.courseId);
+          candidates = filesList
+            .filter((file) => withinBounds(file.uploadTime, since, until))
+            .map((file) => ({
+              id: file.id,
+              name: formatCourseFileName(file.title, file.fileType),
+              sizeText: file.size,
+              rawSize: file.rawSize,
+              courseName: file.courseName,
+            }));
+        } else {
+          const noticesList = await service.getNotices(input.courseId);
+          candidates = noticesList
+            .filter((notice) => Boolean(notice.attachment) && withinBounds(notice.publishTime, since, until))
+            .map((notice) => ({ id: notice.id, name: notice.attachment, courseName: notice.courseName }));
+        }
+        if (candidates.length === 0) throw new Error('没有符合条件的资源。');
+        if (candidates.length > 50) throw new Error(`一次最多 50 个，当前 ${candidates.length} 个；请收窄范围或分批。`);
+
+        const resolved: Candidate[] = [];
+        for (const candidate of candidates) {
+          if (candidate.name && (candidate.rawSize !== undefined || candidate.sizeText !== undefined)) {
+            resolved.push(candidate);
+            continue;
+          }
+          const info = await service.resolveResourceInfo(input.source, candidate.id, input.courseId, input.which);
+          resolved.push({ ...candidate, ...info });
+        }
+
+        const knownTotal = resolved.reduce((sum, item) => sum + (item.rawSize ?? parseSizeText(item.sizeText) ?? 0), 0);
+        const unknownSizes = resolved.filter((item) => item.rawSize === undefined && parseSizeText(item.sizeText) === undefined).length;
+        if (knownTotal > maxTotalBytes) {
+          throw new Error(`预计已知总量 ${formatBytes(knownTotal)} 超过 maxTotalMB=${input.maxTotalMB ?? 500}；请收窄范围，或调高上限后重试。`);
+        }
+
+        if (input.dryRun) {
+          const items = resolved.map((item) => {
+            const preview = previewDownloadPath({
+              cwd,
+              directory,
+              filename: hasId ? (input.filename ?? item.name) : item.name,
+              fallbackRoot: pluginDataRoot(),
+            });
+            return {
+              id: item.id,
+              name: item.name,
+              course: item.courseName,
+              sizeBytes: item.rawSize,
+              sizeText: item.sizeText,
+              relativePath: preview.relativePath,
+              status: 'planned',
+            };
+          });
+          return clean({ dryRun: true, source: input.source, directory, count: resolved.length, totalBytes: knownTotal, unknownSizes, items });
+        }
+
+        const items: Array<Record<string, unknown>> = [];
+        let saved = 0;
+        let failed = 0;
+        let totalBytes = 0;
+        let markedRead = 0;
+        for (const item of resolved) {
+          try {
+            const resource = await service.downloadResource(input.source, item.id, input.courseId, input.which, config.download.maxMB * 1024 * 1024);
+            const written = await saveDownload({
+              cwd,
+              directory,
+              filename: hasId ? (input.filename ?? resource.name) : resource.name,
+              bytes: resource.bytes,
+              overwrite: input.overwrite,
+              fallbackRoot: pluginDataRoot(),
+            });
+            saved += 1;
+            totalBytes += written.size;
+            let didMark = false;
+            if (input.source === 'notice-attachment' && config.download.autoMarkReadOnDownload && input.markRead !== false) {
+              try {
+                await service.markNoticeRead(item.id, input.courseId);
+                didMark = true;
+                markedRead += 1;
+              } catch {
+                // 标记已读失败不影响下载结果
+              }
+            }
+            items.push({ id: item.id, name: written.name, course: resource.courseName, sizeBytes: written.size, relativePath: written.relativePath, status: 'saved', markedRead: didMark });
+          } catch (error) {
+            failed += 1;
+            items.push({ id: item.id, name: item.name, course: item.courseName, status: 'failed', error: error instanceof Error ? error.message : String(error) });
+          }
+        }
+        return clean({ dryRun: false, source: input.source, directory, count: resolved.length, saved, failed, totalBytes, unknownSizes, markedRead, items });
+      },
+    });
+  }
 
   // 作业提交：写操作。dryRun 预演；真提交前请求审批（只认 allowed-once）。
-  tools.push({
-    name: 'thu_submit_homework',
-    description:
-      'Submit or replace the answer of one Web Learning homework. content is plain text, converted to the answer HTML, and replaces the whole answer; omit it to keep the existing answer. attachmentPath is a file inside the session workspace and is uploaded as the homework attachment (one file, as the site allows); it can be sent with or without content. removeAttachment deletes the submitted attachment. This is an irreversible write: set dryRun true to preview, and the real call asks the user for approval before sending. It refuses once the deadline (and any late-submission window) has passed.',
-    parameters: {
-      type: 'object',
-      properties: {
-        homeworkId: { type: 'string', description: 'Homework id from thu_homework.' },
-        courseId: { type: 'string', description: 'Course id, to avoid scanning every course.' },
-        content: { type: 'string', description: 'Plain-text answer; replaces the whole answer when given.' },
-        attachmentPath: { type: 'string', description: 'Attachment path relative to the session workspace.' },
-        removeAttachment: { type: 'boolean', description: 'Delete the currently submitted attachment.' },
-        dryRun: { type: 'boolean', description: 'Preview only; no approval request and no submission.' },
+  if (homework) {
+    tools.push({
+      name: 'thu_submit_homework',
+      description:
+        'Submit or replace the answer of one Web Learning homework. content is plain text, converted to the answer HTML, and replaces the whole answer; omit it to keep the existing answer. attachmentPath is a file inside the session workspace and is uploaded as the homework attachment (one file, as the site allows); it can be sent with or without content. removeAttachment deletes the submitted attachment. This is an irreversible write: set dryRun true to preview, and the real call asks the user for approval before sending. It refuses once the deadline (and any late-submission window) has passed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          homeworkId: { type: 'string', description: 'Homework id from thu_homework.' },
+          courseId: { type: 'string', description: 'Course id, to avoid scanning every course.' },
+          content: { type: 'string', description: 'Plain-text answer; replaces the whole answer when given.' },
+          attachmentPath: { type: 'string', description: 'Attachment path relative to the session workspace.' },
+          removeAttachment: { type: 'boolean', description: 'Delete the currently submitted attachment.' },
+          dryRun: { type: 'boolean', description: 'Preview only; no approval request and no submission.' },
+        },
+        required: ['homeworkId'],
+        additionalProperties: false,
       },
-      required: ['homeworkId'],
-      additionalProperties: false,
-    },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => {
-        const data = value as {
-          dryRun: boolean; courseName: string; title: string; deadline?: string; lateDeadline?: string;
-          contentDescription: string; attachment?: { name: string; size: number }; removeAttachment: boolean; submitted?: boolean;
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => {
+          const data = value as {
+            dryRun: boolean; courseName: string; title: string; deadline?: string; lateDeadline?: string;
+            contentDescription: string; attachment?: { name: string; size: number }; removeAttachment: boolean; submitted?: boolean;
+          };
+          const lines = [`${data.dryRun ? '将提交' : '已提交'}：[${data.courseName}] ${data.title}`];
+          lines.push(`截止：${formatDual(data.deadline)}${data.lateDeadline ? `（补交至 ${formatDual(data.lateDeadline)}）` : ''}`);
+          lines.push(`内容：${data.contentDescription}`);
+          if (data.attachment) lines.push(`附件：${data.attachment.name}（${formatBytes(data.attachment.size)}）`);
+          if (data.removeAttachment) lines.push('将删除已提交的附件');
+          if (data.dryRun) lines.push('确认后把 dryRun 设为 false 再调用一次，届时会请求审批。');
+          return text(lines.join('\n'));
+        },
+      },
+      timeoutMs: 300_000,
+      async execute(args, exec) {
+        const input = (args ?? {}) as {
+          homeworkId: string;
+          courseId?: string;
+          content?: string;
+          attachmentPath?: string;
+          removeAttachment?: boolean;
+          dryRun?: boolean;
         };
-        const lines = [`${data.dryRun ? '将提交' : '已提交'}：[${data.courseName}] ${data.title}`];
-        lines.push(`截止：${formatDual(data.deadline)}${data.lateDeadline ? `（补交至 ${formatDual(data.lateDeadline)}）` : ''}`);
-        lines.push(`内容：${data.contentDescription}`);
-        if (data.attachment) lines.push(`附件：${data.attachment.name}（${formatBytes(data.attachment.size)}）`);
-        if (data.removeAttachment) lines.push('将删除已提交的附件');
-        if (data.dryRun) lines.push('确认后把 dryRun 设为 false 再调用一次，届时会请求审批。');
-        return text(lines.join('\n'));
-      },
-    },
-    timeoutMs: 300_000,
-    async execute(args, exec) {
-      const input = (args ?? {}) as {
-        homeworkId: string;
-        courseId?: string;
-        content?: string;
-        attachmentPath?: string;
-        removeAttachment?: boolean;
-        dryRun?: boolean;
-      };
-      const cwd = env.resolveCwd?.(exec);
-      if (input.attachmentPath && !cwd) throw new Error('无法确定会话工作区，不能读取附件。');
-      const detail = await service.getHomeworkDetail(input.homeworkId, input.courseId);
-      const hardDeadline = detail.lateDeadline ?? detail.deadline;
-      if (hardDeadline && new Date(hardDeadline).getTime() < Date.now()) {
-        throw new Error(`已过截止时间（${formatDual(hardDeadline)}），服务器会拒绝提交。`);
-      }
-      if (input.content === undefined && !detail.submittedContent && !input.attachmentPath) {
-        throw new Error('没有可提交的内容：请提供 content，或指定 attachmentPath。');
-      }
-
-      let attachment: { filename: string; bytes: Uint8Array; type: string } | undefined;
-      if (input.attachmentPath) {
-        const absolute = resolveInside(cwd as string, input.attachmentPath);
-        const bytes = await readFile(absolute);
-        if (bytes.byteLength > config.submit.maxAttachmentMB * 1024 * 1024) {
-          throw new Error(`附件超过 ${config.submit.maxAttachmentMB}MB 上限。`);
+        const cwd = env.resolveCwd?.(exec);
+        if (input.attachmentPath && !cwd) throw new Error('无法确定会话工作区，不能读取附件。');
+        const detail = await service.getHomeworkDetail(input.homeworkId, input.courseId);
+        const hardDeadline = detail.lateDeadline ?? detail.deadline;
+        if (hardDeadline && new Date(hardDeadline).getTime() < Date.now()) {
+          throw new Error(`已过截止时间（${formatDual(hardDeadline)}），服务器会拒绝提交。`);
         }
-        attachment = { filename: basename(absolute), bytes: new Uint8Array(bytes), type: mimeOf(absolute) };
-      }
+        if (input.content === undefined && !detail.submittedContent && !input.attachmentPath && !input.removeAttachment) {
+          throw new Error('没有可提交的内容：请提供 content、attachmentPath 或 removeAttachment。');
+        }
 
-      const contentDescription = input.content === undefined
-        ? detail.submittedContent ? '沿用已提交的答案' : '空'
-        : `${input.content.length} 个字（整体替换）`;
-      const base = {
-        dryRun: input.dryRun === true,
-        courseName: detail.courseName,
-        title: detail.title,
-        deadline: detail.deadline,
-        lateDeadline: detail.lateDeadline,
-        contentDescription,
-        attachment: attachment ? { name: attachment.filename, size: attachment.bytes.byteLength } : undefined,
-        removeAttachment: input.removeAttachment === true,
-      };
-      if (input.dryRun) return clean(base);
+        let attachment: { filename: string; bytes: Uint8Array; type: string } | undefined;
+        if (input.attachmentPath) {
+          const absolute = resolveInside(cwd as string, input.attachmentPath);
+          const bytes = await readFile(absolute);
+          if (bytes.byteLength > config.submit.maxAttachmentMB * 1024 * 1024) {
+            throw new Error(`附件超过 ${config.submit.maxAttachmentMB}MB 上限。`);
+          }
+          attachment = { filename: basename(absolute), bytes: new Uint8Array(bytes), type: mimeOf(absolute) };
+        }
 
-      const reason = [
-        `提交作业：[${detail.courseName}] ${detail.title}`,
-        `截止：${formatDual(detail.deadline)}${detail.lateDeadline ? `（补交至 ${formatDual(detail.lateDeadline)}）` : ''}`,
-        `内容：${contentDescription}`,
-        attachment ? `附件：${attachment.filename}（${formatBytes(attachment.bytes.byteLength)}）` : '',
-        input.removeAttachment ? '将删除已提交的附件' : '',
-        '这会替换服务器上已提交的答案，且不可撤销。',
-      ].filter(Boolean).join('\n');
-      const approved = await env.requestApproval?.(exec, reason);
-      if (!approved) throw new Error('提交未获批准。');
+        const contentDescription = input.content === undefined
+          ? detail.submittedContent ? '沿用已提交的答案' : '空'
+          : `${input.content.length} 个字（整体替换）`;
+        const base = {
+          dryRun: input.dryRun === true,
+          courseName: detail.courseName,
+          title: detail.title,
+          deadline: detail.deadline,
+          lateDeadline: detail.lateDeadline,
+          contentDescription,
+          attachment: attachment ? { name: attachment.filename, size: attachment.bytes.byteLength } : undefined,
+          removeAttachment: input.removeAttachment === true,
+        };
+        if (input.dryRun) return clean(base);
 
-      await service.submitHomework(input.homeworkId, input.courseId, {
-        content: input.content,
-        attachment,
-        removeAttachment: input.removeAttachment,
-      });
-      return clean({ ...base, dryRun: false, submitted: true });
-    },
-  });
+        const reason = [
+          `提交作业：[${detail.courseName}] ${detail.title}`,
+          `截止：${formatDual(detail.deadline)}${detail.lateDeadline ? `（补交至 ${formatDual(detail.lateDeadline)}）` : ''}`,
+          `内容：${contentDescription}`,
+          attachment ? `附件：${attachment.filename}（${formatBytes(attachment.bytes.byteLength)}）` : '',
+          input.removeAttachment ? '将删除已提交的附件' : '',
+          '这会替换服务器上已提交的答案，且不可撤销。',
+        ].filter(Boolean).join('\n');
+        const approved = await env.requestApproval?.(exec, reason);
+        if (!approved) throw new Error('提交未获批准。');
+
+        await service.submitHomework(input.homeworkId, input.courseId, {
+          content: input.content,
+          attachment,
+          removeAttachment: input.removeAttachment,
+        });
+        return clean({ ...base, dryRun: false, submitted: true });
+      },
+    });
+  }
 
   if (config.features.files) {
     tools.push({
@@ -783,7 +819,7 @@ export const buildTools = (service: LinkService, config: Config, env: ToolEnv = 
           const data = value as {
             courseName: string; title: string; deadline?: string; lateDeadline?: string; submitted: boolean; graded: boolean; grade?: string; gradedBy?: string;
             description?: string; attachment?: { name: string; size?: string }; submittedContent?: string; submittedAttachment?: { name: string; size?: string };
-            answerContent?: string; gradeContent?: string; gradeAttachment?: { name: string; size?: string };
+            answerContent?: string; answerAttachment?: { name: string; size?: string }; gradeContent?: string; gradeAttachment?: { name: string; size?: string };
           };
           const lines = [`[${data.courseName}] ${data.title}`];
           lines.push(`截止：${formatDual(data.deadline)}${data.lateDeadline ? `（补交至 ${formatDual(data.lateDeadline)}）` : ''}`);
@@ -793,8 +829,9 @@ export const buildTools = (service: LinkService, config: Config, env: ToolEnv = 
           if (data.submittedContent) lines.push('', '我的提交：', data.submittedContent);
           if (data.submittedAttachment) lines.push(`提交附件：${data.submittedAttachment.name}${data.submittedAttachment.size ? `（${data.submittedAttachment.size}）` : ''}`);
           if (data.gradeContent) lines.push('', '评语：', data.gradeContent);
-          if (data.gradeAttachment) lines.push(`评分附件：${data.gradeAttachment.name}`);
+          if (data.gradeAttachment) lines.push(`评分附件：${data.gradeAttachment.name}${data.gradeAttachment.size ? `（${data.gradeAttachment.size}）` : ''}`);
           if (data.answerContent) lines.push('', '参考答案：', data.answerContent);
+          if (data.answerAttachment) lines.push(`参考答案附件：${data.answerAttachment.name}${data.answerAttachment.size ? `（${data.answerAttachment.size}）` : ''}`);
           return text(lines.join('\n'));
         },
       },
