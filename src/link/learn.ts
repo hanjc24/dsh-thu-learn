@@ -1,6 +1,7 @@
 /** 网络学堂的数据端口：包一层 vendor 里的 thu-learn-lib，负责会话、CSRF 和模型裁剪。 */
 import { Learn2018Helper, homeworkContentHtml } from '@robertying/thu-learn-lib';
 import { CookieJar, cookieJarConfig } from '@robertying/thu-learn-lib/cookies';
+import { formatCourseFileName, toPlainText } from './text.ts';
 
 export interface LearnCredential {
   userId: string;
@@ -78,6 +79,7 @@ export interface HomeworkDetailView extends HomeworkView {
   submittedContent?: string;
   submittedAttachment?: AttachmentView;
   answerContent?: string;
+  answerAttachment?: AttachmentView;
   gradeContent?: string;
   gradeAttachment?: AttachmentView;
 }
@@ -181,24 +183,6 @@ const makeTransport = (maxBytes: number) => async (request: { url: string; heade
     text: async () => new TextDecoder().decode(bytes.subarray(0, 4096)),
     discard: () => {},
   };
-};
-
-/** 网络学堂的正文是 HTML；工具里给可读文本即可。 */
-const toPlainText = (input: unknown, limit = 4000): string => {
-  if (typeof input !== 'string') return '';
-  const text = input
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  return text.length > limit ? `${text.slice(0, limit)}\n…（正文过长，已截断）` : text;
 };
 
 const attachmentOf = (file: { name?: string; size?: string } | undefined): { name: string; size?: string } | undefined =>
@@ -460,7 +444,8 @@ export class LearnClient implements LearnPort {
         submittedContent: detail?.submittedContent ? toPlainText(detail.submittedContent) : undefined,
         submittedAttachment: attachmentOf(detail?.submittedAttachment),
         answerContent: detail?.answerContent ? toPlainText(detail.answerContent) : undefined,
-        gradeContent: detail?.gradeContent ? toPlainText(detail.gradeContent) : undefined,
+        answerAttachment: attachmentOf(detail?.answerAttachment),
+        gradeContent: item.gradeContent ? toPlainText(item.gradeContent) : undefined,
         gradeAttachment: attachmentOf(detail?.gradeAttachment),
       };
     }
@@ -480,8 +465,7 @@ export class LearnClient implements LearnPort {
         const files = await this.cached(`files:${course}`, () => this.call((h) => h.getFileList(course)));
         const file = files.find((item) => item.id === id);
         if (!file) continue;
-        const ext = file.fileType ? `.${file.fileType}` : '';
-        const name = file.title.endsWith(ext) ? file.title : `${file.title}${ext}`;
+        const name = formatCourseFileName(file.title, file.fileType);
         return { url: file.downloadUrl, name, courseName: names.get(course), sizeText: file.size, rawSize: file.rawSize };
       }
       if (source === 'notice-attachment') {
@@ -539,7 +523,7 @@ export class LearnClient implements LearnPort {
       const item = list.find((homework) => homework.id === homeworkId);
       if (!item) continue;
       const detail = await this.call((h) => h.getHomeworkDetail(item)).catch(() => undefined);
-      if (input.content === undefined && !detail?.submittedContent && !input.attachment) {
+      if (input.content === undefined && !detail?.submittedContent && !input.attachment && !input.removeAttachment) {
         throw new Error('没有可提交的内容：请提供 content，或先确认是否已有提交。');
       }
       const contentHtml = input.content === undefined

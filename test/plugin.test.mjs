@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, name, inject } from '../lib/index.js';
 
-const fakeCtx = () => {
+const fakeCtx = (storedRecord) => {
   const tools = new Map();
   const routes = [];
   const ctx = {
@@ -14,7 +14,7 @@ const fakeCtx = () => {
       },
     },
     credentials: {
-      async readRecord() { return undefined; },
+      async readRecord() { return storedRecord ? { kind: 'grant', payload: storedRecord } : undefined; },
       async modifyRecord() { return undefined; },
       async deleteRecord() {},
     },
@@ -27,6 +27,29 @@ const fakeCtx = () => {
   };
   return { ctx, tools, routes };
 };
+
+const linkedRecord = () => ({
+  version: 1,
+  userId: '2024000001',
+  password: 'secret',
+  fingerprint: '0123456789abcdef0123456789abcdef',
+  deviceName: 'test',
+  linkedAt: 1,
+  learn: {
+    cookies: {
+      version: 'tough-cookie@6.1.0',
+      storeType: 'MemoryCookieStore',
+      rejectPublicSuffixes: true,
+      enableLooseMode: false,
+      allowSpecialUseDomain: true,
+      cookies: [],
+    },
+    csrf: 'csrf-token',
+    savedAt: 1,
+  },
+});
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 test('未关联时只注册状态工具，并挂载全部关联路由', () => {
   const { ctx, tools, routes } = fakeCtx();
@@ -69,4 +92,57 @@ test('status 路由返回快照且不泄露密码', async () => {
   assert.equal(body.ok, true);
   assert.equal(body.snapshot.phase, 'unlinked');
   assert.equal(JSON.stringify(body).includes('password'), false);
+});
+
+test('已关联且默认配置时注册全部 11 个工具', async () => {
+  const { ctx, tools } = fakeCtx(linkedRecord());
+  apply(ctx, {});
+  await flush();
+  assert.deepEqual([...tools.keys()].sort(), [
+    'thu_courses',
+    'thu_download',
+    'thu_exams',
+    'thu_files',
+    'thu_homework',
+    'thu_homework_detail',
+    'thu_notice',
+    'thu_notices',
+    'thu_search',
+    'thu_status',
+    'thu_submit_homework',
+  ]);
+});
+
+test('仅启用 files 时正确注册文件、搜索与下载工具，且收窄参数枚举', async () => {
+  const { ctx, tools } = fakeCtx(linkedRecord());
+  apply(ctx, { features: { timetable: false, notices: false, homework: false, files: true } });
+  await flush();
+  assert.deepEqual([...tools.keys()].sort(), ['thu_download', 'thu_files', 'thu_search', 'thu_status']);
+  assert.deepEqual(tools.get('thu_search').parameters.properties.scope.enum, ['all', 'files']);
+  assert.deepEqual(tools.get('thu_download').parameters.properties.source.enum, ['course-file']);
+});
+
+test('仅启用 timetable 时不注册搜索、下载与提交工具', async () => {
+  const { ctx, tools } = fakeCtx(linkedRecord());
+  apply(ctx, { features: { timetable: true, notices: false, homework: false, files: false } });
+  await flush();
+  assert.deepEqual([...tools.keys()].sort(), ['thu_courses', 'thu_exams', 'thu_status']);
+});
+
+test('关闭 homework 时不注册作业提交工具，且收窄搜索与下载范围', async () => {
+  const { ctx, tools } = fakeCtx(linkedRecord());
+  apply(ctx, { features: { timetable: true, notices: true, homework: false, files: true } });
+  await flush();
+  assert.equal(tools.has('thu_homework'), false);
+  assert.equal(tools.has('thu_homework_detail'), false);
+  assert.equal(tools.has('thu_submit_homework'), false);
+  assert.deepEqual(tools.get('thu_search').parameters.properties.scope.enum, ['all', 'notices', 'files']);
+  assert.deepEqual(tools.get('thu_download').parameters.properties.source.enum, ['course-file', 'notice-attachment']);
+});
+
+test('关闭全部功能时仅保留状态工具', async () => {
+  const { ctx, tools } = fakeCtx(linkedRecord());
+  apply(ctx, { features: { timetable: false, notices: false, homework: false, files: false } });
+  await flush();
+  assert.deepEqual([...tools.keys()], ['thu_status']);
 });
